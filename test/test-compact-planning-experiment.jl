@@ -276,6 +276,31 @@ end
         @test count(==("suspended"), catalog.Queue_Status) == 2
         @test count(catalog.Community_Review_Required) == 6
 
+        mixed_projects = copy(projects)
+        mixed_projects.Zone[mixed_projects.Type.=="Battery"] .= "PEPCO"
+        mixed_topology = copy(topology)
+        storage_rows = findall(mixed_topology.Resource_Kind .== "storage")
+        for (index, row) in enumerate(storage_rows)
+            bus = string("PEPCO_BUS_", lpad(index, 2, '0'))
+            mixed_topology[row, "Zone"] = "PEPCO"
+            mixed_topology[row, "Bus_id"] = bus
+            mixed_topology[row, "Site_ID"] = bus
+        end
+        mixed_branches = DataFrame(
+            from_bus = mixed_topology.Bus_id,
+            to_bus = fill("HUB", nrow(mixed_topology)),
+        )
+        mixed_branches[!, "Forward Capacity (MW)"] = fill(1000.0, nrow(mixed_topology))
+        mixed_branches[!, "Reverse Capacity (MW)"] = fill(1000.0, nrow(mixed_topology))
+        mixed_catalog = HOPE.build_unitized_project_catalog(
+            mixed_projects,
+            mixed_topology,
+            mixed_branches,
+        )
+        for site_rows in groupby(mixed_catalog, :Site_ID)
+            @test length(unique(site_rows.Site_Max_MW)) == 1
+        end
+
         pcm_input = Dict("Gendata" => parent_generation)
         gtep_input = Dict("Gendata" => child_generation)
         updated = HOPE.add_compact_planning_proxies_to_pcm(pcm_input, gtep_input)

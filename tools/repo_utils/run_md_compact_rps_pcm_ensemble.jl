@@ -49,6 +49,206 @@ function _scale_compact_pcm_load!(input::AbstractDict, multiplier::Float64)
     return input
 end
 
+function _apply_pcm_load_events!(input::AbstractDict, scenario::AbstractDict)
+    events = get(scenario, "pcm_load_events", Any[])
+    isempty(events) && return input
+    regional = input["Loaddata"]
+    nodal = input["NodalLoaddata"]
+    buses = input["Busdata"]
+    for event in events
+        zone = String(event["zone"])
+        start_hour = Int(event["start_hour_index"])
+        duration = Int(event["duration_hours"])
+        additional_mw = Float64(event["additional_mw"])
+        duration > 0 || throw(ArgumentError("PCM load-event duration must be positive."))
+        additional_mw > 0.0 ||
+            throw(ArgumentError("PCM load-event additional_mw must be positive."))
+        last_hour = start_hour + duration - 1
+        1 <= start_hour <= last_hour <= nrow(regional) || throw(
+            ArgumentError(
+                "PCM load event $(start_hour):$(last_hour) is outside the modeled chronology.",
+            ),
+        )
+        zone in names(regional) ||
+            throw(ArgumentError("Regional PCM load has no zone $(zone)."))
+        zone_rows = strip.(string.(buses.LoadZone)) .== zone
+        zone_buses = strip.(string.(buses.Bus_id[zone_rows]))
+        isempty(zone_buses) &&
+            throw(ArgumentError("PCM bus table has no load buses for zone $(zone)."))
+        missing_buses = setdiff(zone_buses, names(nodal))
+        isempty(missing_buses) || throw(
+            ArgumentError(
+                "Nodal PCM load is missing $(length(missing_buses)) $(zone) bus columns.",
+            ),
+        )
+        zone_peak_basis = sum(Float64.(buses[zone_rows, Symbol("Demand (MW)")]))
+        zone_peak_basis > 0.0 ||
+            throw(ArgumentError("PCM zone $(zone) has no positive demand basis."))
+        delta_factor = additional_mw / zone_peak_basis
+        regional[start_hour:last_hour, zone] .+= delta_factor
+        for bus in zone_buses
+            nodal[start_hour:last_hour, bus] .+= delta_factor
+        end
+    end
+    return input
+end
+
+function _apply_pcm_interchange_events!(input::AbstractDict, scenario::AbstractDict)
+    events = get(scenario, "pcm_interchange_events", Any[])
+    isempty(events) && return input
+    haskey(input, "NodalNITargetdata") || throw(
+        ArgumentError("PCM interchange events require NodalNITargetdata."),
+    )
+    haskey(input, "NodalNICapdata") || throw(
+        ArgumentError("PCM interchange events require NodalNICapdata."),
+    )
+    target = input["NodalNITargetdata"]
+    cap = input["NodalNICapdata"]
+    nrow(target) == nrow(cap) || throw(
+        ArgumentError("Nodal NI target and cap chronologies have different lengths."),
+    )
+    bus_columns = intersect(strip.(string.(input["Busdata"].Bus_id)), names(cap))
+    bus_columns = intersect(bus_columns, names(target))
+    isempty(bus_columns) && throw(
+        ArgumentError("Nodal NI target/cap inputs have no shared PCM bus columns."),
+    )
+    for event in events
+        start_hour = Int(event["start_hour_index"])
+        duration = Int(event["duration_hours"])
+        cap_multiplier = Float64(get(event, "cap_multiplier", 1.0))
+        target_multiplier = Float64(get(event, "target_multiplier", cap_multiplier))
+        duration > 0 || throw(
+            ArgumentError("PCM interchange-event duration must be positive."),
+        )
+        0.0 <= cap_multiplier <= 1.0 || throw(
+            ArgumentError("PCM interchange-event cap_multiplier must be in [0, 1]."),
+        )
+        0.0 <= target_multiplier <= cap_multiplier || throw(
+            ArgumentError(
+                "PCM interchange-event target_multiplier must be in [0, cap_multiplier].",
+            ),
+        )
+        last_hour = start_hour + duration - 1
+        1 <= start_hour <= last_hour <= nrow(cap) || throw(
+            ArgumentError(
+                "PCM interchange event $(start_hour):$(last_hour) is outside the modeled chronology.",
+            ),
+        )
+        for bus in bus_columns
+            cap[start_hour:last_hour, bus] .*= cap_multiplier
+            target[start_hour:last_hour, bus] .*= target_multiplier
+        end
+    end
+    return input
+end
+
+function _apply_declared_plan_additions!(
+    plan::DataFrame,
+    scenario::AbstractDict,
+)
+    additions = get(scenario, "declared_plan_additions", Any[])
+    isempty(additions) && return plan
+    required = [
+        "plan_item_id",
+        "resource_kind",
+        "zone",
+        "type",
+        "build_mw",
+        "build_mwh",
+    ]
+    existing_ids = Set(String.(plan.Plan_Item_ID))
+    for addition in additions
+        missing_keys = setdiff(required, string.(collect(keys(addition))))
+        isempty(missing_keys) || throw(
+            ArgumentError(
+                "declared_plan_additions row is missing: $(join(missing_keys, ", ")).",
+            ),
+        )
+        plan_item_id = String(addition["plan_item_id"])
+        plan_item_id in existing_ids && throw(
+            ArgumentError("Duplicate declared Plan_Item_ID: $(plan_item_id)."),
+        )
+        push!(
+            plan,
+            (
+                Plan_Item_ID = plan_item_id,
+                Resource_Kind = String(addition["resource_kind"]),
+                Zone = String(addition["zone"]),
+                Type = String(addition["type"]),
+                Build_MW = Float64(addition["build_mw"]),
+                Build_MWh = Float64(addition["build_mwh"]),
+            ),
+        )
+        push!(existing_ids, plan_item_id)
+    end
+    return plan
+end
+
+function _apply_operational_template_overrides!(
+    templates::DataFrame,
+    scenario::AbstractDict,
+)
+    overrides = get(scenario, "operational_template_overrides", Any[])
+    isempty(overrides) && return templates
+    for override in overrides
+        haskey(override, "match") ||
+            throw(ArgumentError("Operational-template override is missing match."))
+        haskey(override, "set") ||
+            throw(ArgumentError("Operational-template override is missing set."))
+        selector = override["match"]
+        selected = trues(nrow(templates))
+        for (column, expected) in selector
+            name = String(column)
+            name in names(templates) || throw(
+                ArgumentError("Operational-template selector column $(name) is missing."),
+            )
+            selected .&= strip.(string.(templates[!, name])) .== strip(string(expected))
+        end
+        count(selected) > 0 || throw(
+            ArgumentError("Operational-template override matched no rows: $(selector)."),
+        )
+        for (column, value) in override["set"]
+            name = String(column)
+            name in names(templates) || throw(
+                ArgumentError("Operational-template override column $(name) is missing."),
+            )
+            templates[selected, name] .= value
+        end
+    end
+    return templates
+end
+
+function _apply_declared_table_overrides!(
+    table::DataFrame,
+    scenario::AbstractDict,
+    key::AbstractString,
+)
+    overrides = get(scenario, key, Any[])
+    isempty(overrides) && return table
+    for override in overrides
+        haskey(override, "match") ||
+            throw(ArgumentError("$(key) row is missing match."))
+        haskey(override, "set") ||
+            throw(ArgumentError("$(key) row is missing set."))
+        selected = trues(nrow(table))
+        for (column, expected) in override["match"]
+            name = String(column)
+            name in names(table) ||
+                throw(ArgumentError("$(key) selector column $(name) is missing."))
+            selected .&= strip.(string.(table[!, name])) .== strip(string(expected))
+        end
+        count(selected) > 0 ||
+            throw(ArgumentError("$(key) row matched no resources."))
+        for (column, value) in override["set"]
+            name = String(column)
+            name in names(table) ||
+                throw(ArgumentError("$(key) override column $(name) is missing."))
+            table[selected, name] .= value
+        end
+    end
+    return table
+end
+
 function run_compact_pcm_ensemble(example::AbstractString, args::Vector{String})
     length(args) in (2, 3) || begin
         usage(stderr)
@@ -67,14 +267,32 @@ function run_compact_pcm_ensemble(example::AbstractString, args::Vector{String})
         pcm_case = joinpath(MODEL_CASES, String(scenario["pcm_parent_case"]))
         plan_path = joinpath(planning_case, "Planning", "unitized_capacity_plan.csv")
         plan = HOPE.load_capacity_plan(plan_path)
+        _apply_declared_plan_additions!(plan, scenario)
         gtep = HOPE.validate_hope(planning_case)
         pcm = HOPE.validate_hope(pcm_case)
         pcm_input = HOPE.add_compact_planning_proxies_to_pcm(pcm["input"], gtep["input"])
+        _apply_declared_table_overrides!(
+            pcm_input["Gendata"],
+            scenario,
+            "pcm_generation_overrides",
+        )
         load_multiplier =
             haskey(scenario, "load_multiplier") ? Float64(scenario["load_multiplier"]) : 1.0
         _scale_compact_pcm_load!(pcm_input, load_multiplier)
+        _apply_pcm_load_events!(pcm_input, scenario)
+        _apply_pcm_interchange_events!(pcm_input, scenario)
         generation_candidates = gtep["input"]["Gendata_candidate"]
+        _apply_declared_table_overrides!(
+            generation_candidates,
+            scenario,
+            "generation_candidate_overrides",
+        )
         storage_candidates = gtep["input"]["Estoragedata_candidate"]
+        _apply_declared_table_overrides!(
+            storage_candidates,
+            scenario,
+            "storage_candidate_overrides",
+        )
         branchdata = pcm_input["Branchdata"]
         topology_catalog = HOPE.build_candidate_site_catalog_from_pcm(
             generation_candidates,
@@ -95,6 +313,7 @@ function run_compact_pcm_ensemble(example::AbstractString, args::Vector{String})
         policy = HOPE.load_realization_policy(joinpath(example, "realization_policy.yml"))
         templates =
             CSV.read(joinpath(example, "operational_resource_templates.csv"), DataFrame)
+        _apply_operational_template_overrides!(templates, scenario)
         physical = HOPE.load_holistic_physical_realization(
             joinpath(planning_case, "Settings", "HOPE_physical_realization.yml"),
         )
@@ -141,6 +360,19 @@ function run_compact_pcm_ensemble(example::AbstractString, args::Vector{String})
                 "pcm_case" => pcm_case,
                 "solver" => solver,
                 "load_multiplier" => load_multiplier,
+                "pcm_load_events" => get(scenario, "pcm_load_events", Any[]),
+                "pcm_interchange_events" =>
+                    get(scenario, "pcm_interchange_events", Any[]),
+                "declared_plan_additions" =>
+                    get(scenario, "declared_plan_additions", Any[]),
+                "operational_template_overrides" =>
+                    get(scenario, "operational_template_overrides", Any[]),
+                "generation_candidate_overrides" =>
+                    get(scenario, "generation_candidate_overrides", Any[]),
+                "storage_candidate_overrides" =>
+                    get(scenario, "storage_candidate_overrides", Any[]),
+                "pcm_generation_overrides" =>
+                    get(scenario, "pcm_generation_overrides", Any[]),
                 "firm_external_contribution_mw" => sum(
                     CSV.read(
                         joinpath(example, "firm_external_contribution.csv"),

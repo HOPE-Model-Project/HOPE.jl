@@ -1,0 +1,26 @@
+schema_version: 1
+artifact_type: HOPE.holistic_study_spec
+study_id: md_operational_flexibility_feedback_v2
+objectives:
+  - Preserve planning adequacy while eliminating chronological ramp-induced load shedding with the smallest approved flexibility intervention.
+fixed_assumptions:
+  planning_reserve_margin: 0.15
+  voll_usd_per_mwh: 100000.0
+  load_multiplier: 1.0
+  maryland_rps_fraction: 0.0
+  allowed_generation_candidate_zones: [PEPCO]
+  allowed_generation_candidate_types: [NGCC]
+  transmission_candidates_enabled: false
+  maximum_load_shedding_mwh: 1.0e-6
+  maximum_reserve_shortage_mwh: 1.0e-6
+  storage_duration_hours: 4.0
+acceptance:
+  ensemble_policy: any
+  minimum_fraction: 0.25
+  require_explicit_selection: true
+iteration_budget: 3
+allowed_revision_types:
+  - assumption_change
+approval_policy:
+  require_human_for:
+    - assumption_change

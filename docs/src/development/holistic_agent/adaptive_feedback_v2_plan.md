@@ -130,7 +130,16 @@ authority, or permitted action.
    action-specific metrics; a non-improving or regressing child is terminated as
    inconclusive with an immutable rollback record, and exhausted budgets stop
    before another revision is requested.
-5. Build the operational-flexibility benchmark.
+5. Build the operational-flexibility benchmark. **Implemented at the deterministic
+   contract level with a compact HOPE PCM solve:** a two-iteration fixture begins
+   with planning adequacy and full realization, then reproduces 80 MWh of
+   ramp-induced PCM load shedding despite installed capacity exceeding peak load. It
+   classifies `OPERATIONAL_FLEXIBILITY_DEFICIT`, rejects the spatial remedy,
+   requires approval to enable a four-hour storage candidate, and accepts the
+   child only after storage placement and dispatch are recorded and the shortage
+   reaches zero. See [Adaptive Operational-Flexibility Benchmark v2](@ref
+   adaptive-operational-flexibility-v2). A Maryland-scale solver-backed case
+   remains the next scientific validation step.
 6. Only then expose separate role-specific agent tools.
 
 ## Implemented API

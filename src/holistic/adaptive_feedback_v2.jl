@@ -218,6 +218,13 @@ function build_adaptive_evidence_v2(
             "technologies" => String.(get(gtep, "resource_types", String[])),
             "project_count" => get(gtep, "project_count", nothing),
         ),
+        "storage_additions" => Dict(
+            "power_mw" => get(gtep, "new_storage_mw", nothing),
+            "energy_mwh" => get(gtep, "new_storage_mwh", nothing),
+            "zones" => String.(get(gtep, "storage_build_zones", String[])),
+            "technologies" => String.(get(gtep, "storage_resource_types", String[])),
+            "project_count" => get(gtep, "storage_project_count", nothing),
+        ),
         "planning_load_shedding_mwh" => get(gtep, "load_shedding_mwh", nothing),
         "reserve_position_mw" => get(gtep, "reserve_position_mw", nothing),
         "binding_constraints" => String.(get(gtep, "binding_constraints", String[])),
@@ -233,6 +240,14 @@ function build_adaptive_evidence_v2(
         "planned_capacity_mw" => get(gtep, "new_generation_mw", nothing),
         "placed_capacity_mw" => get(realization, "placed_capacity_mw", nothing),
         "unplaced_capacity_mw" => get(realization, "unplaced_capacity_mw", nothing),
+        "storage" => Dict(
+            "planned_power_mw" => get(realization, "planned_storage_mw", nothing),
+            "placed_power_mw" => get(realization, "placed_storage_mw", nothing),
+            "unplaced_power_mw" => get(realization, "unplaced_storage_mw", nothing),
+            "planned_energy_mwh" => get(realization, "planned_storage_mwh", nothing),
+            "placed_energy_mwh" => get(realization, "placed_storage_mwh", nothing),
+            "unplaced_energy_mwh" => get(realization, "unplaced_storage_mwh", nothing),
+        ),
         "variants" => String.(get(realization, "variants", String[])),
         "selected_sites" => deepcopy(get(realization, "selected_sites", Any[])),
         "rejection_reasons" => deepcopy(get(realization, "rejection_reasons", Any[])),
@@ -262,6 +277,10 @@ function build_adaptive_evidence_v2(
         "new_resource_dispatch_mwh" => Dict(
             "minimum" => get(pcm, "new_generation_dispatch_mwh_min", nothing),
             "maximum" => get(pcm, "new_generation_dispatch_mwh_max", nothing),
+        ),
+        "storage_dispatch_mwh" => Dict(
+            "minimum" => get(pcm, "storage_dispatch_mwh_min", nothing),
+            "maximum" => get(pcm, "storage_dispatch_mwh_max", nothing),
         ),
         "accepted_variants" =>
             String.(get(verification, "accepted_variants", String[])),
@@ -313,6 +332,36 @@ function validate_adaptive_evidence_v2(evidence::AbstractDict)
     realization = _adaptive_v2_dict(get(normalized, "realization", nothing), "realization")
     pcm = _adaptive_v2_dict(get(normalized, "pcm", nothing), "pcm")
     sources = _adaptive_v2_dict(get(normalized, "sources", nothing), "sources")
+    # Storage evidence was added during the v2 flexibility milestone. Normalize
+    # older v2 artifacts to explicit unknown values instead of invalidating them.
+    get!(
+        planning,
+        "storage_additions",
+        Dict{String,Any}(
+            "power_mw" => nothing,
+            "energy_mwh" => nothing,
+            "zones" => String[],
+            "technologies" => String[],
+            "project_count" => nothing,
+        ),
+    )
+    get!(
+        realization,
+        "storage",
+        Dict{String,Any}(
+            "planned_power_mw" => nothing,
+            "placed_power_mw" => nothing,
+            "unplaced_power_mw" => nothing,
+            "planned_energy_mwh" => nothing,
+            "placed_energy_mwh" => nothing,
+            "unplaced_energy_mwh" => nothing,
+        ),
+    )
+    get!(
+        pcm,
+        "storage_dispatch_mwh",
+        Dict{String,Any}("minimum" => nothing, "maximum" => nothing),
+    )
     for (layer_name, layer, required) in (
         (
             "planning",
@@ -320,6 +369,7 @@ function validate_adaptive_evidence_v2(evidence::AbstractDict)
             (
                 "solver",
                 "capacity_additions",
+                "storage_additions",
                 "planning_load_shedding_mwh",
                 "reserve_position_mw",
                 "binding_constraints",
@@ -334,6 +384,7 @@ function validate_adaptive_evidence_v2(evidence::AbstractDict)
                 "planned_capacity_mw",
                 "placed_capacity_mw",
                 "unplaced_capacity_mw",
+                "storage",
                 "variants",
                 "selected_sites",
                 "rejection_reasons",
@@ -353,6 +404,7 @@ function validate_adaptive_evidence_v2(evidence::AbstractDict)
                 "flexibility",
                 "policy_violations",
                 "new_resource_dispatch_mwh",
+                "storage_dispatch_mwh",
                 "accepted_variants",
                 "accepted_count",
                 "evidence_paths",
@@ -377,6 +429,13 @@ function validate_adaptive_evidence_v2(evidence::AbstractDict)
             throw(ArgumentError("planning.capacity_additions must declare $(field)."))
         _adaptive_v2_nonnegative(additions[field], "capacity_additions.$(field)")
     end
+    storage_additions =
+        _adaptive_v2_dict(planning["storage_additions"], "storage_additions")
+    for field in ("power_mw", "energy_mwh")
+        haskey(storage_additions, field) ||
+            throw(ArgumentError("planning.storage_additions must declare $(field)."))
+        _adaptive_v2_nonnegative(storage_additions[field], "storage_additions.$(field)")
+    end
     _adaptive_v2_nonnegative(
         planning["planning_load_shedding_mwh"],
         "planning_load_shedding_mwh",
@@ -384,6 +443,26 @@ function validate_adaptive_evidence_v2(evidence::AbstractDict)
     _adaptive_v2_nonnegative(realization["planned_capacity_mw"], "planned_capacity_mw")
     _adaptive_v2_nonnegative(realization["placed_capacity_mw"], "placed_capacity_mw")
     _adaptive_v2_nonnegative(realization["unplaced_capacity_mw"], "unplaced_capacity_mw")
+    storage_realization = _adaptive_v2_dict(realization["storage"], "realization.storage")
+    for field in (
+        "planned_power_mw",
+        "placed_power_mw",
+        "unplaced_power_mw",
+        "planned_energy_mwh",
+        "placed_energy_mwh",
+        "unplaced_energy_mwh",
+    )
+        haskey(storage_realization, field) ||
+            throw(ArgumentError("realization.storage must declare $(field)."))
+        _adaptive_v2_nonnegative(storage_realization[field], "realization.storage.$(field)")
+    end
+    storage_dispatch =
+        _adaptive_v2_dict(pcm["storage_dispatch_mwh"], "pcm.storage_dispatch_mwh")
+    for field in ("minimum", "maximum")
+        haskey(storage_dispatch, field) ||
+            throw(ArgumentError("pcm.storage_dispatch_mwh must declare $(field)."))
+        _adaptive_v2_nonnegative(storage_dispatch[field], "storage_dispatch_mwh.$(field)")
+    end
     load_shedding = _adaptive_v2_dict(pcm["load_shedding"], "pcm.load_shedding")
     for field in (
         "minimum_mwh",

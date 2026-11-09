@@ -730,6 +730,16 @@ function build_unitized_project_catalog(
     review_candidates_per_group >= 0 ||
         throw(ArgumentError("review_candidates_per_group must be nonnegative."))
     incident = _computed_incident_capacity(branchdata)
+    fallback_site_caps = Dict{String,Float64}()
+    for row in eachrow(topology_catalog)
+        bus = _feedback_text(row.Bus_id)
+        candidate_cap = Float64(row.Candidate_Max_MW)
+        fallback_site_caps[bus] = max(get(fallback_site_caps, bus, 0.0), candidate_cap)
+    end
+    site_cap(bus::AbstractString) = begin
+        incident_cap = get(incident, String(bus), 0.0)
+        incident_cap > 0.0 ? incident_cap : get(fallback_site_caps, String(bus), 0.0)
+    end
     catalog_parts = DataFrame[]
     for group in groupby(capacity_plan, [:Resource_Kind, :Zone, :Type])
         kind = _feedback_text(first(group.Resource_Kind))
@@ -778,7 +788,7 @@ function build_unitized_project_catalog(
         part[!, "Candidate_Max_MWh"] =
             kind == "storage" ? fill(mwh, alternatives_per_group) :
             fill(missing, alternatives_per_group)
-        part[!, "Site_Max_MW"] = fill(mw, alternatives_per_group)
+        part[!, "Site_Max_MW"] = [site_cap(bus) for bus in part.Bus_id]
         part[!, "Site_Cost"] = rank_fraction
         part[!, "Resource_Quality_Score"] = 0.6 .+ 0.35 .* rank_fraction
         part[!, "Evidence_Confidence"] = 0.75 .+ 0.2 .* (1.0 .- rank_fraction)
