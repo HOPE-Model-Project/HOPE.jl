@@ -668,13 +668,16 @@ def register_write_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="hope_prepare_adaptive_study",
         description=(
-            "Create an immutable adaptive Maryland thermal study from the registered contract. "
+            "Create an immutable adaptive Maryland study from a registered profile. "
+            "Use md-spatial-thermal-v1 for the siting benchmark or "
+            "md-operational-flexibility-v1 for the chronological storage-feedback benchmark. "
             "This pins the iteration budget, acceptance policy, fixed assumptions, and solver "
             "choices without running a model. Reusing a study_id is idempotent."
         ),
     )
     def hope_prepare_adaptive_study_tool(
         study_id: str | None = None,
+        study_profile: str = "md-spatial-thermal-v1",
         planning_solver: str = "highs",
         pcm_solver: str = "gurobi",
         agent_label: str | None = None,
@@ -685,11 +688,13 @@ def register_write_tools(mcp: FastMCP) -> None:
             agent_label=agent_label,
             arguments={
                 "study_id": study_id,
+                "study_profile": study_profile,
                 "planning_solver": planning_solver,
                 "pcm_solver": pcm_solver,
             },
             call=lambda: hope_prepare_adaptive_study(
                 study_id=study_id,
+                study_profile=study_profile,
                 planning_solver=planning_solver,
                 pcm_solver=pcm_solver,
                 agent_label=agent_label,
@@ -699,9 +704,9 @@ def register_write_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="hope_launch_adaptive_iteration",
         description=(
-            "Launch exactly one allowed GTEP-realization-PCM iteration from SPECIFIED. "
-            "Iteration 1 uses the registered base case; iteration 2 is available only after "
-            "the typed PEPCO siting revision has a recorded human approval."
+            "Launch exactly one allowed planning-realization-PCM iteration from SPECIFIED. "
+            "The registered study profile chooses the parent and approved child case; iteration "
+            "2 is available only after its typed revision has a recorded human approval."
         ),
     )
     def hope_launch_adaptive_iteration_tool(

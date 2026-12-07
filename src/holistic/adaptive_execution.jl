@@ -88,6 +88,48 @@ function _adaptive_pcm_diagnostics(ensemble_directory::AbstractString, findings)
     )
 end
 
+function _adaptive_resource_totals(
+    table::AbstractDataFrame;
+    kind::AbstractString,
+    mw_column::AbstractString,
+    mwh_column::AbstractString,
+)
+    kind_column = if "Resource_Kind" in names(table)
+        "Resource_Kind"
+    elseif "ResourceKind" in names(table)
+        "ResourceKind"
+    else
+        nothing
+    end
+    kind_column === nothing && return Dict{String,Any}(
+        "power_mw" => 0.0,
+        "energy_mwh" => 0.0,
+        "zones" => String[],
+        "types" => String[],
+        "count" => 0,
+    )
+    rows = filter(
+        row -> lowercase(strip(string(row[kind_column]))) == lowercase(kind),
+        table,
+    )
+    groups = "Variant" in names(rows) ? groupby(rows, "Variant") : [rows]
+    power =
+        mw_column in names(rows) ?
+        maximum(sum(Float64.(group[!, mw_column])) for group in groups; init = 0.0) : 0.0
+    energy =
+        mwh_column in names(rows) ?
+        maximum(sum(Float64.(group[!, mwh_column])) for group in groups; init = 0.0) : 0.0
+    zones = "Zone" in names(rows) ? sort(unique(string.(rows.Zone))) : String[]
+    types = "Type" in names(rows) ? sort(unique(string.(rows.Type))) : String[]
+    return Dict{String,Any}(
+        "power_mw" => power,
+        "energy_mwh" => energy,
+        "zones" => zones,
+        "types" => types,
+        "count" => maximum(nrow(group) for group in groups; init = 0),
+    )
+end
+
 """
     advance_adaptive_study_from_compact_artifacts(state, planning_case, ensemble_directory)
 
@@ -131,6 +173,35 @@ function advance_adaptive_study_from_compact_artifacts(
     findings = CSV.read(findings_path, DataFrame)
     isempty(findings) && throw(ArgumentError("PCM ensemble findings cannot be empty."))
     diagnostics = _adaptive_pcm_diagnostics(ensemble_root, findings)
+    allocation_path = _adaptive_required_file(
+        joinpath(ensemble_root, "realization_allocations.csv"),
+        "Realization allocations",
+    )
+    allocations = CSV.read(allocation_path, DataFrame)
+    planned_storage = _adaptive_resource_totals(
+        project_plan;
+        kind = "storage",
+        mw_column = "Build_MW",
+        mwh_column = "Build_MWh",
+    )
+    planned_generation = _adaptive_resource_totals(
+        project_plan;
+        kind = "generation",
+        mw_column = "Build_MW",
+        mwh_column = "Build_MWh",
+    )
+    placed_generation = _adaptive_resource_totals(
+        allocations;
+        kind = "generation",
+        mw_column = "AllocatedMW",
+        mwh_column = "AllocatedMWh",
+    )
+    placed_storage = _adaptive_resource_totals(
+        allocations;
+        kind = "storage",
+        mw_column = "AllocatedMW",
+        mwh_column = "AllocatedMWh",
+    )
 
     zones =
         "Zone" in names(project_plan) ? sort(unique(string.(project_plan.Zone))) : String[]
@@ -151,6 +222,11 @@ function advance_adaptive_study_from_compact_artifacts(
         "project_count" => nrow(project_plan),
         "build_zones" => zones,
         "resource_types" => types,
+        "new_storage_mw" => planned_storage["power_mw"],
+        "new_storage_mwh" => planned_storage["energy_mwh"],
+        "storage_build_zones" => planned_storage["zones"],
+        "storage_resource_types" => planned_storage["types"],
+        "storage_project_count" => planned_storage["count"],
     )
     realization_artifact = Dict{String,Any}(
         "artifact_type" => "HOPE.realization_set",
@@ -163,9 +239,27 @@ function advance_adaptive_study_from_compact_artifacts(
             joinpath(ensemble_root, "candidate_project_catalog.csv"),
         "allocations_path" => joinpath(ensemble_root, "realization_allocations.csv"),
         "screening_path" => joinpath(ensemble_root, "realization_screening.csv"),
+        "placed_capacity_mw" => placed_generation["power_mw"],
+        "unplaced_capacity_mw" => max(
+            planned_generation["power_mw"] - placed_generation["power_mw"],
+            0.0,
+        ),
+        "planned_storage_mw" => planned_storage["power_mw"],
+        "placed_storage_mw" => placed_storage["power_mw"],
+        "unplaced_storage_mw" => max(
+            planned_storage["power_mw"] - placed_storage["power_mw"],
+            0.0,
+        ),
+        "planned_storage_mwh" => planned_storage["energy_mwh"],
+        "placed_storage_mwh" => placed_storage["energy_mwh"],
+        "unplaced_storage_mwh" => max(
+            planned_storage["energy_mwh"] - placed_storage["energy_mwh"],
+            0.0,
+        ),
     )
     load_shedding = _adaptive_numeric_column(findings, "LoadSheddingMWh")
     dispatch = _adaptive_numeric_column(findings, "NewGenerationDispatchMWh")
+    storage_dispatch = _adaptive_numeric_column(findings, "NewStorageDischargeMWh")
     pcm_artifact = Dict{String,Any}(
         "artifact_type" => "HOPE.pcm_realization_ensemble_assessment",
         "schema_version" => 1,
@@ -181,6 +275,10 @@ function advance_adaptive_study_from_compact_artifacts(
             isempty(dispatch) ? nothing : minimum(dispatch),
         "new_generation_dispatch_mwh_max" =>
             isempty(dispatch) ? nothing : maximum(dispatch),
+        "storage_dispatch_mwh_min" =>
+            isempty(storage_dispatch) ? nothing : minimum(storage_dispatch),
+        "storage_dispatch_mwh_max" =>
+            isempty(storage_dispatch) ? nothing : maximum(storage_dispatch),
         diagnostics...,
     )
 

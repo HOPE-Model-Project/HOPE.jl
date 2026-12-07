@@ -37,6 +37,37 @@ function require_feasible_primal_solution(
     return nothing
 end
 
+function _solved_component_sum(model::Model, name::Symbol)
+    haskey(object_dictionary(model), name) || return 0.0
+    return Float64(sum(value.(model[name])))
+end
+
+"""
+    capture_solve_summary(model::Model) -> Dict{String,Any}
+
+Capture solver status and the small set of scalar metrics needed by downstream
+workflows while the optimizer is still attached. Some optional solvers release
+their backend state when `run_hope` returns, so callers should use this durable
+summary instead of querying the returned JuMP model for status or values.
+"""
+function capture_solve_summary(model::Model)
+    term_status = termination_status(model)
+    pr_status = primal_status(model)
+    n_results = result_count(model)
+    has_primal =
+        n_results > 0 && pr_status in (MOI.FEASIBLE_POINT, MOI.NEARLY_FEASIBLE_POINT)
+    return Dict{String,Any}(
+        "termination_status" => string(term_status),
+        "primal_status" => string(pr_status),
+        "result_count" => n_results,
+        "has_feasible_primal" => has_primal,
+        "objective_value" => has_primal ? objective_value(model) : nothing,
+        "rps_slack_mwh" => has_primal ? _solved_component_sum(model, :pt_rps) : nothing,
+        "load_shedding_mwh" =>
+            has_primal ? _solved_component_sum(model, :p_LS) : nothing,
+    )
+end
+
 """
     solve_model(config_set::Dict, input_data::Dict, model::Model) -> Dict
 

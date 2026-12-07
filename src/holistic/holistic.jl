@@ -17,6 +17,7 @@ include("holistic_coverage.jl")
 include("realization_ensemble.jl")
 
 # Findings, bounded revisions, and adaptive-study orchestration.
+include("adaptive_primitives.jl")
 include("adaptive_feedback.jl")
 include("adaptive_study.jl")
 include("adaptive_feedback_v2.jl")

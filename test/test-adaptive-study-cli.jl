@@ -14,6 +14,8 @@ include(
         @test adaptive_study_cli(["initialize", workspace, spec_path]) == 0
         initialized = _load_adaptive_state(workspace)
         @test initialized["stage"] == "SPECIFIED"
+        @test initialized ==
+              HOPE.initialize_adaptive_study(HOPE.load_holistic_study_spec(spec_path))
         @test _adaptive_iteration_example(initialized) == ADAPTIVE_BASE_CASE
 
         handlers = Dict{String,Any}(
@@ -69,5 +71,40 @@ include(
         @test child["stage"] == "SPECIFIED"
         @test _adaptive_iteration_example(child) == ADAPTIVE_PEPCO_CASE
         @test isfile(joinpath(workspace, "manifest.yml"))
+
+        # Replacement retries transient I/O failures with bounded backoff and
+        # then reports the original error instead of hanging.
+        sleeps = Float64[]
+        missing_source = joinpath(root, "missing-source.yml")
+        destination = joinpath(root, "destination.yml")
+        write(destination, "previous")
+        @test_throws Base.IOError _replace_file_with_retry(
+            missing_source,
+            destination;
+            attempts = 3,
+            sleep_function = delay -> push!(sleeps, delay),
+        )
+        @test sleeps == [0.1, 0.2]
+        @test read(destination, String) == "previous"
+        source = joinpath(root, "source.yml")
+        write(source, "ok")
+        @test _replace_file_with_retry(source, destination) == destination
+        @test read(destination, String) == "ok"
+        @test !isfile(source)
+
+        fail_manifest(source, destination) =
+            basename(destination) == "manifest.yml" ? error("locked manifest") :
+            _replace_file_with_retry(source, destination)
+        @test_throws ErrorException _write_adaptive_state_atomic(
+            failed, workspace; replace = fail_manifest,
+        )
+        @test _load_adaptive_state(workspace) == child
+        _write_adaptive_state_atomic(failed, workspace)
+        @test _load_adaptive_state(workspace) == failed
+        new_workspace = joinpath(root, "unpublished")
+        @test_throws ErrorException _write_adaptive_state_atomic(
+            initialized, new_workspace; replace = fail_manifest,
+        )
+        @test !ispath(new_workspace)
     end
 end

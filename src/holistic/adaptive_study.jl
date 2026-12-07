@@ -396,7 +396,11 @@ function verify_adaptive_study(state::AbstractDict, ensemble_results)
     if verification["accepted"] &&
        !result["spec"]["acceptance"]["require_explicit_selection"]
         result["terminal_status"] = "ACCEPTED"
-    elseif result["iteration"] >= result["spec"]["iteration_budget"]
+    elseif !verification["accepted"] &&
+           result["iteration"] >= result["spec"]["iteration_budget"]
+        # An accepted ensemble that still needs an explicit realization selection
+        # stays ACTIVE/VERIFIED on the final budgeted iteration. Only a failed final
+        # iteration exhausts the budget.
         result["terminal_status"] = "INCONCLUSIVE"
         result["attempts"][end]["termination"] = Dict(
             "artifact_type" => "HOPE.adaptive_termination",

@@ -409,6 +409,8 @@ function _assess_pcm_realization_ensemble_impl(
         LoadSheddingMWh = Float64[],
         RPSSlackMWh = Float64[],
         NewGenerationDispatchMWh = Float64[],
+        NewStoragePowerMW = Float64[],
+        NewStorageEnergyMWh = Float64[],
         NewStorageChargeMWh = Float64[],
         NewStorageDischargeMWh = Float64[],
         Reason = String[],
@@ -496,6 +498,7 @@ function _assess_pcm_realization_ensemble_impl(
             accepted = false
             reason = "Operational thresholds pass, but one or more selected projects require human approval"
         end
+        transfer = member["transfer_summary"]
         push!(
             findings,
             (
@@ -510,6 +513,8 @@ function _assess_pcm_realization_ensemble_impl(
                 Float64(metrics["pcm_load_shedding_mwh"]),
                 Float64(metrics["pcm_rps_slack_mwh"]),
                 Float64(metrics["pcm_new_generation_dispatch_mwh"]),
+                Float64(transfer["new_storage_power_mw"]),
+                Float64(transfer["new_storage_energy_mwh"]),
                 Float64(metrics["pcm_new_storage_charge_mwh"]),
                 Float64(metrics["pcm_new_storage_discharge_mwh"]),
                 reason,

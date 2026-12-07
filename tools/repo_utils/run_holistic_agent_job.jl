@@ -2,6 +2,8 @@ using Dates
 using HOPE
 using YAML
 
+include(joinpath(@__DIR__, "atomic_file_replace.jl"))
+
 function usage(io::IO = stdout)
     println(
         io,
@@ -17,7 +19,7 @@ function write_manifest_atomic(path::AbstractString, manifest::AbstractDict)
         open(temporary, "w") do io
             YAML.write(io, manifest)
         end
-        mv(temporary, path; force = true)
+        _replace_file_with_retry(temporary, path)
     finally
         isfile(temporary) && rm(temporary; force = true)
     end

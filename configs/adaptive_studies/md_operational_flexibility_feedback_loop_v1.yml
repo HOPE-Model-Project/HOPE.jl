@@ -1,0 +1,28 @@
+schema_version: 1
+artifact_type: HOPE.holistic_study_spec
+study_id: md_operational_flexibility_feedback_loop_v1
+objectives:
+  - Preserve the accepted PEPCO NGCC plan and eliminate chronological PCM load shedding with a bounded flexibility intervention.
+fixed_assumptions:
+  maryland_rps_fraction: 0.0
+  planning_reserve_margin: 0.0
+  voll_usd_per_mwh: 100000.0
+  load_multiplier: 1.10
+  firm_external_contribution_mw: 10820.656
+  allowed_generation_candidate_types: [NGCC]
+  allowed_generation_candidate_zones: [PEPCO]
+  transmission_candidates_enabled: false
+  storage_candidates_enabled: false
+  storage_duration_hours: 4.0
+  maximum_load_shedding_mwh: 0.000001
+  maximum_reserve_shortage_mwh: 0.000001
+acceptance:
+  ensemble_policy: any
+  minimum_fraction: 0.25
+  require_explicit_selection: true
+iteration_budget: 2
+allowed_revision_types:
+  - assumption_change
+approval_policy:
+  require_human_for:
+    - assumption_change

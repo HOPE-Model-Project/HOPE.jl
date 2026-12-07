@@ -108,6 +108,7 @@ function _run_hope_impl(
             mode == "GTEP" ? create_GTEP_model(config, input_data, optimizer) :
             create_PCM_model(config, input_data, optimizer)
         solved_model = solve_model(config, input_data, model)
+        solve_summary = capture_solve_summary(solved_model)
         operational_state_trace =
             mode == "PCM" ?
             maybe_capture_pcm_operational_trace(config, input_data, solved_model) : nothing
@@ -134,6 +135,7 @@ function _run_hope_impl(
             "output_path" => output_write.actual_outpath,
             "config" => config,
             "solved_model" => solved_model,
+            "solve_summary" => solve_summary,
             "output" => output_write.results,
             "input" => saved_input,
             "snapshot" => snapshot,

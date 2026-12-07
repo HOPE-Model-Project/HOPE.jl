@@ -542,6 +542,7 @@ class _Job:
     workspace_path: str = ""
     manifest_path: str = ""
     output_case_path: str = ""
+    log_path: Path | None = None
 
 
 _jobs: dict[str, _Job] = {}
@@ -551,8 +552,9 @@ _holistic_study_lock = threading.Lock()
 
 
 def _stream_lines(stream: Any, target: list[str]) -> None:
-    for line in stream:
-        target.append(line.rstrip())
+    with stream:
+        for line in stream:
+            target.append(line.rstrip())
 
 
 def _launch_job(
@@ -566,20 +568,34 @@ def _launch_job(
     workspace_path: str = "",
     manifest_path: str = "",
     output_case_path: str = "",
+    log_path: Path | None = None,
 ) -> str:
+    """Start *command* in the background.
+
+    When *log_path* is given, the worker inherits a shared stdout/stderr file
+    handle and can keep writing after the MCP process exits.
+    """
     job_id = uuid.uuid4().hex[:8]
 
     proc_env = _build_julia_process_env()
 
-    process = subprocess.Popen(
-        command,
-        cwd=repo_root,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=proc_env,
-    )
+    log = None
+    if log_path is not None:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log = log_path.open("ab")
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=repo_root,
+            stdin=subprocess.DEVNULL,
+            stdout=log if log is not None else subprocess.PIPE,
+            stderr=subprocess.STDOUT if log is not None else subprocess.PIPE,
+            text=True,
+            env=proc_env,
+        )
+    finally:
+        if log is not None:
+            log.close()
     job = _Job(
         job_id=job_id,
         command=command,
@@ -591,9 +607,15 @@ def _launch_job(
         workspace_path=workspace_path,
         manifest_path=manifest_path,
         output_case_path=output_case_path,
+        log_path=log_path,
     )
-    threading.Thread(target=_stream_lines, args=(process.stdout, job.stdout_lines), daemon=True).start()
-    threading.Thread(target=_stream_lines, args=(process.stderr, job.stderr_lines), daemon=True).start()
+    if log_path is None:
+        threading.Thread(
+            target=_stream_lines, args=(process.stdout, job.stdout_lines), daemon=True,
+        ).start()
+        threading.Thread(
+            target=_stream_lines, args=(process.stderr, job.stderr_lines), daemon=True,
+        ).start()
     _jobs[job_id] = job
     return job_id
 
@@ -624,7 +646,7 @@ def _job_elapsed_seconds(job: _Job) -> float:
 
 
 def _job_stdout_tail(job: _Job) -> list[str]:
-    return last_nonempty_lines("\n".join(job.stdout_lines))
+    return last_nonempty_lines(_job_stdout(job))
 
 
 def _job_stderr(job: _Job) -> str:
@@ -632,6 +654,13 @@ def _job_stderr(job: _Job) -> str:
 
 
 def _job_stdout(job: _Job) -> str:
+    if job.log_path is not None:
+        try:
+            with job.log_path.open("rb") as log:
+                log.seek(max(0, log.seek(0, os.SEEK_END) - 65536))
+                return log.read().decode("utf-8", errors="replace").strip()
+        except OSError:
+            return ""
     return "\n".join(job.stdout_lines).strip()
 
 
@@ -1142,8 +1171,8 @@ def _hope_job_status_unchecked(job_id: str) -> dict[str, Any]:
 
     exit_code = job.process.poll()
     elapsed = _job_elapsed_seconds(job)
-    stdout_tail = _job_stdout_tail(job)
     stdout = _job_stdout(job)
+    stdout_tail = last_nonempty_lines(stdout)
     stderr = _job_stderr(job)
     context = _job_context(job)
 

@@ -86,6 +86,73 @@ and limitations.
 The compact case remains the fast continuous-integration regression. The
 Maryland case is a slower scientific validation tier and should not replace it.
 
+## Production adaptive-agent profile
+
+The Maryland benchmark is registered with the MCP lifecycle as
+`md-operational-flexibility-v1`. It uses the same durable state machine and
+human approval boundary as the earlier spatial benchmark, but it owns a
+different task contract and worker:
+
+1. `hope_prepare_adaptive_study` is called with
+   `study_profile="md-operational-flexibility-v1"`.
+2. The first launch solves and publishes the PEPCO NGCC planning case inside
+   the study workspace, then runs the four-realization parent PCM ensemble.
+3. The returned evidence includes the v2 diagnosis
+   `OPERATIONAL_FLEXIBILITY_DEFICIT`, storage-build fields, and member-level
+   charge/discharge metrics.
+4. The diagnostic agent requests one `assumption_change` with
+   `storage_candidates_enabled=true` while declaring the planning, demand,
+   generation-location, transmission, storage-duration, and acceptance
+   controls as unchanged.
+5. A human records approval before the child can be created.
+6. The child reuses the published parent planning case and applies only the
+   declared 1,000 MW / 4,000 MWh PEPCO storage intervention.
+7. The evaluator requires an accepted child ensemble, explicit selection of
+   `least_cost`, zero selected-member shedding, positive battery discharge,
+   and the complete two-iteration tool trace.
+
+The registered study contract is
+`configs/adaptive_studies/md_operational_flexibility_feedback_loop_v1.yml`; the
+worker is
+`tools/repo_utils/run_adaptive_operational_flexibility_iteration.jl`. This
+separation keeps the adaptive protocol generic while making the permitted
+intervention and evidence checks explicit. The solver-backed profile requires
+the two Maryland flexibility directories added by ModelCases commit
+`57ab39d` (`Add Maryland operational flexibility feedback cases`).
+
+### Adaptive agent validation run r04
+
+Study `codex-md-operational-flexibility-20261205-r04` completed with Gurobi
+configured for planning and PCM. The first iteration planned and placed
+1,674.3 MW of NGCC in PEPCO. All four PCM variants solved to optimality and
+shed 3,109.0–14,310.4 MWh. None passed the acceptance gate. HOPE classified
+the result as `OPERATIONAL_FLEXIBILITY_DEFICIT` and proposed enabling the
+pinned storage candidate. The user approved that specific revision in chat
+and the workflow recorded the approval before starting iteration 2.
+
+The child reused the parent generation plan. Each variant placed 1,000 MW /
+4,000 MWh of storage in PEPCO. The PCM findings recorded each variant's
+capacity and dispatch directly.
+
+| Child variant | Load shedding (MWh) | Storage discharge (MWh) | PCM acceptance |
+| --- | ---: | ---: | --- |
+| `balanced_permitting` | 10,739.7 | 31,829.4 | Failed |
+| `least_cost` | 0.0 | 23,978.9 | Passed |
+| `environmental_caution` | 10,697.5 | 31,730.2 | Failed |
+| `grid_ready` | 10,978.2 | 30,129.7 | Failed |
+
+Under the benchmark's `any` policy, the successful child ensemble stayed
+active at `VERIFIED` after using the second and final solver iteration. Explicit
+selection of `least_cost` then closed the study as `ACCEPTED`. The evaluator
+passed all 12 model checks and all 10 agent checks. The trace recorded 7 active
+calls and 26 waits, with zero invalid calls.
+
+The run was driven through the local MCP protocol code. Client integration
+and verification of human identity are separate from this result. The
+evaluation report, state, tool trace, worker logs, and PCM findings are under
+`artifacts/adaptive_agent_studies/codex-md-operational-flexibility-20261205-r04/`
+in the run workspace.
+
 The executable regression is
 `test/test-adaptive-operational-flexibility-v2.jl`; its pinned study contract is
 `test/fixtures/adaptive_study_v2/md_operational_flexibility_study.yml`.

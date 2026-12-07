@@ -1,17 +1,12 @@
 using HOPE
 using CSV
 using DataFrames
-using JuMP
 using SHA
 using YAML
 
 const ROOT = dirname(dirname(@__DIR__))
 const MODEL_CASES = joinpath(ROOT, "ModelCases")
 const RPS_EXAMPLE = joinpath(MODEL_CASES, "MD_COMPACT_RPS_REALIZATION_EXAMPLE_V1")
-
-function _model_sum(model, name::Symbol)
-    return haskey(JuMP.object_dictionary(model), name) ? sum(value.(model[name])) : 0.0
-end
 
 function usage(io::IO = stdout)
     println(
@@ -71,7 +66,7 @@ function run_compact_planning(example::AbstractString, args::Vector{String})
             storage_candidates_enabled = storage_candidates_enabled,
         )
         result = HOPE.run_hope(destination; solver_override = solver)
-        model = result["solved_model"]
+        solve_summary = result["solve_summary"]
         continuous_plan = HOPE.capacity_plan_from_gtep(result["output"], result["input"])
         unitization_policy = YAML.load_file(joinpath(example, "unitization_policy.yml"))
         unitized = HOPE.unitize_capacity_plan(continuous_plan, unitization_policy)
@@ -89,8 +84,6 @@ function run_compact_planning(example::AbstractString, args::Vector{String})
         CSV.write(audit_path, unitized["audit"])
         cp(joinpath(example, "unitization_policy.yml"), policy_path; force = false)
 
-        rps_slack = _model_sum(model, :pt_rps)
-        load_shedding = _model_sum(model, :p_LS)
         metrics = Dict{String,Any}(
             "artifact_type" => "HOPE.compact_planning_result",
             "schema_version" => 1,
@@ -104,11 +97,11 @@ function run_compact_planning(example::AbstractString, args::Vector{String})
             "allowed_generation_candidate_zones" => allowed_generation_zones,
             "storage_candidates_enabled" => storage_candidates_enabled,
             "solver" => solver,
-            "termination_status" => string(termination_status(model)),
-            "primal_status" => string(primal_status(model)),
-            "objective_usd" => objective_value(model),
-            "rps_slack_mwh" => rps_slack,
-            "load_shedding_mwh" => load_shedding,
+            "termination_status" => solve_summary["termination_status"],
+            "primal_status" => solve_summary["primal_status"],
+            "objective_usd" => solve_summary["objective_value"],
+            "rps_slack_mwh" => solve_summary["rps_slack_mwh"],
+            "load_shedding_mwh" => solve_summary["load_shedding_mwh"],
             "continuous_plan_items" => nrow(continuous_plan),
             "unitized_project_count" => nrow(project_plan),
             "new_generation_mw" => sum(
@@ -156,15 +149,15 @@ function run_compact_planning(example::AbstractString, args::Vector{String})
             "solver" => solver,
             "status" => metrics["termination_status"],
             "objective_usd" => metrics["objective_usd"],
-            "load_shedding_mwh" => load_shedding,
-            "rps_slack_mwh" => rps_slack,
+            "load_shedding_mwh" => metrics["load_shedding_mwh"],
+            "rps_slack_mwh" => metrics["rps_slack_mwh"],
             "unitized_project_count" => nrow(project_plan),
         )
         YAML.write_file(case_manifest_path, case_manifest)
 
         println("HOPE_COMPACT_PLANNING_STATUS=", metrics["termination_status"])
-        println("HOPE_COMPACT_RPS_SLACK_MWH=", rps_slack)
-        println("HOPE_COMPACT_LOAD_SHEDDING_MWH=", load_shedding)
+        println("HOPE_COMPACT_RPS_SLACK_MWH=", metrics["rps_slack_mwh"])
+        println("HOPE_COMPACT_LOAD_SHEDDING_MWH=", metrics["load_shedding_mwh"])
         println("HOPE_COMPACT_CONTINUOUS_PLAN_ITEMS=", nrow(continuous_plan))
         println("HOPE_COMPACT_UNITIZED_PROJECTS=", nrow(project_plan))
         for row in eachrow(unitized["audit"])

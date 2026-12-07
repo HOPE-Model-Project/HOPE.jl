@@ -30,6 +30,19 @@
         )
         run_res = HOPE.run_hope(case_dir)
         model = run_res["solved_model"]
+        solve_summary = run_res["solve_summary"]
+        @test solve_summary["termination_status"] == "OPTIMAL"
+        @test solve_summary["primal_status"] == "FEASIBLE_POINT"
+        @test solve_summary["result_count"] == 1
+        @test solve_summary["has_feasible_primal"]
+        @test isapprox(
+            solve_summary["objective_value"],
+            objective_value(model);
+            atol = 1.0e-6,
+            rtol = 0.0,
+        )
+        @test solve_summary["rps_slack_mwh"] == 0.0
+        @test solve_summary["load_shedding_mwh"] == 0.0
         x_value = value(model[:x][2])
         @test 0.0 < x_value < 1.0
 

@@ -168,6 +168,21 @@ end
     )
     @test exhausted["terminal_status"] == "INCONCLUSIVE"
 
+    # An accepted final budgeted iteration must stay open for explicit selection.
+    accepted_at_budget = HOPE.run_adaptive_study_iteration(
+        HOPE.initialize_adaptive_study(budget_spec),
+        _adaptive_handlers(accepted_iteration),
+    )
+    @test accepted_at_budget["terminal_status"] == "ACTIVE"
+    @test accepted_at_budget["stage"] == "VERIFIED"
+    @test !haskey(accepted_at_budget["attempts"][end], "termination")
+    selected_at_budget = HOPE.select_adaptive_realization(
+        accepted_at_budget,
+        "least_cost";
+        rationale = "The final budgeted iteration passed and still needs a selection.",
+    )
+    @test selected_at_budget["terminal_status"] == "ACCEPTED"
+
     mktempdir() do directory
         destination = joinpath(directory, "adaptive-study")
         paths = HOPE.write_adaptive_study_state(selected, destination)
