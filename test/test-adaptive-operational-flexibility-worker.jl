@@ -35,8 +35,6 @@ function _flex_worker_state(; changes = Dict("storage_candidates_enabled" => tru
     )
 end
 
-end
-
 @testset "Maryland operational-flexibility adaptive worker guard" begin
     @test _flex_storage_totals(Any[]) == (power_mw = 0.0, energy_mwh = 0.0)
     @test _flex_storage_totals(
@@ -74,4 +72,6 @@ end
             ),
         ),
     )
+end
+
 end
